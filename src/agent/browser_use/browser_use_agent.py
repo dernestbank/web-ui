@@ -28,8 +28,22 @@ SKIP_LLM_API_KEY_VERIFICATION = (
 
 
 class BrowserUseAgent(Agent):
+    def _should_force_auto_tool_choice(self) -> bool:
+        model_name = (self.model_name or "").lower()
+        # OpenRouter model IDs are typically namespaced like "provider/model".
+        # Some upstream providers (e.g. z-ai) reject explicit tool_choice values.
+        return self.chat_model_library == "ChatOpenAI" and "/" in model_name
+
     def _set_tool_calling_method(self) -> ToolCallingMethod | None:
         tool_calling_method = self.settings.tool_calling_method
+        if self._should_force_auto_tool_choice():
+            if tool_calling_method not in (None, "auto"):
+                logger.warning(
+                    "Forcing tool_calling_method='auto' for model '%s' due to provider compatibility.",
+                    self.model_name,
+                )
+            return "auto"
+
         if tool_calling_method == 'auto':
             if is_model_without_tool_support(self.model_name):
                 return 'raw'

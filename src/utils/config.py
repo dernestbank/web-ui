@@ -11,10 +11,19 @@ PROVIDER_DISPLAY_NAMES = {
     "grok": "Grok",
 }
 
+# Add OpenRouter provider display name
+PROVIDER_DISPLAY_NAMES.update({
+    "openrouter": "OpenRouter",
+})
+
+# Provide a small curated fallback list for OpenRouter if dynamic discovery fails
+# (fallback list will be included in the model_names dict below)
+
 # Predefined model names for common providers
 model_names = {
     "anthropic": ["claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20240620", "claude-3-opus-20240229"],
     "openai": ["gpt-4o", "gpt-4", "gpt-3.5-turbo", "o3-mini"],
+    "openrouter": ["o3-mini", "o3-large"],
     "deepseek": ["deepseek-chat", "deepseek-reasoner"],
     "google": ["gemini-2.0-flash", "gemini-2.0-flash-thinking-exp", "gemini-1.5-flash-latest",
                "gemini-1.5-flash-8b-latest", "gemini-2.0-flash-thinking-exp-01-21", "gemini-2.0-pro-exp-02-05",

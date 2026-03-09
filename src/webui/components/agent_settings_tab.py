@@ -8,20 +8,71 @@ from src.webui.webui_manager import WebuiManager
 from src.utils import config
 import logging
 from functools import partial
+from src.utils import openrouter_client, env_defaults
 
 logger = logging.getLogger(__name__)
 
 
-def update_model_dropdown(llm_provider):
+def _select_model_value(provider: str, models: list[str], current_model: str = "") -> str:
+    default_model = env_defaults.default_model(provider)
+    if current_model:
+        if not models or current_model in models:
+            return current_model
+        # Keep custom model if user typed one and allow_custom_value is enabled.
+        return current_model
+    if default_model and (not models or default_model in models):
+        return default_model
+    return models[0] if models else ""
+
+
+def update_model_dropdown(llm_provider, current_model: str = "", base_url: str = "", api_key: str = "", force_refresh: bool = False):
     """
-    Update the model name dropdown with predefined models for the selected provider.
+    Update the model name dropdown with available models for the selected provider.
     """
-    # Use predefined models for the selected provider
-    if llm_provider in config.model_names:
-        return gr.Dropdown(choices=config.model_names[llm_provider], value=config.model_names[llm_provider][0],
-                           interactive=True)
-    else:
-        return gr.Dropdown(choices=[], value="", interactive=True, allow_custom_value=True)
+    provider = llm_provider or ""
+    try:
+        if provider == "openrouter":
+            resolved_base_url = base_url or env_defaults.endpoint_for(provider) or None
+            resolved_api_key = api_key or env_defaults.api_key_for(provider) or None
+            models = openrouter_client.get_models(
+                base_url=resolved_base_url,
+                api_key=resolved_api_key,
+                force_refresh=force_refresh,
+            )
+            if models:
+                return gr.Dropdown(
+                    choices=models,
+                    value=_select_model_value(provider, models, current_model),
+                    interactive=True,
+                    allow_custom_value=True,
+                )
+            # fall through to static list if no dynamic models
+        if provider in config.model_names:
+            models = config.model_names[provider]
+            if models:
+                return gr.Dropdown(
+                    choices=models,
+                    value=_select_model_value(provider, models, current_model),
+                    interactive=True,
+                    allow_custom_value=True,
+                )
+    except Exception:
+        pass
+
+    return gr.Dropdown(
+        choices=[],
+        value=_select_model_value(provider, [], current_model),
+        interactive=True,
+        allow_custom_value=True,
+    )
+
+
+def update_provider_defaults(provider: str):
+    provider = provider or ""
+    return (
+        gr.update(value=env_defaults.endpoint_for(provider)),
+        gr.update(value=env_defaults.api_key_for(provider)),
+    )
 
 
 async def update_mcp_server(mcp_file: str, webui_manager: WebuiManager):
@@ -61,21 +112,33 @@ def create_agent_settings_tab(webui_manager: WebuiManager):
 
     with gr.Group():
         with gr.Row():
+            default_provider = env_defaults.default_provider()
             llm_provider = gr.Dropdown(
                 choices=[provider for provider, model in config.model_names.items()],
                 label="LLM Provider",
-                value=os.getenv("DEFAULT_LLM", "openai"),
+                value=default_provider,
                 info="Select LLM provider for LLM",
                 interactive=True
             )
+            # Determine initial model choices using provider defaults and dynamic OpenRouter discovery.
+            default_base_url = env_defaults.endpoint_for(default_provider)
+            default_api_key = env_defaults.api_key_for(default_provider)
+            if default_provider == "openrouter":
+                models = openrouter_client.get_models(base_url=default_base_url or None, api_key=default_api_key or None)
+                initial_choices = models or config.model_names.get("openrouter", [])
+            else:
+                initial_choices = config.model_names.get(default_provider, [])
+            initial_value = _select_model_value(default_provider, initial_choices)
+
             llm_model_name = gr.Dropdown(
                 label="LLM Model Name",
-                choices=config.model_names[os.getenv("DEFAULT_LLM", "openai")],
-                value=config.model_names[os.getenv("DEFAULT_LLM", "openai")][0],
+                choices=initial_choices,
+                value=initial_value,
                 interactive=True,
                 allow_custom_value=True,
                 info="Select a model in the dropdown options or directly type a custom model name"
             )
+            refresh_models_btn = gr.Button(value="Refresh Models", variant="secondary")
         with gr.Row():
             llm_temperature = gr.Slider(
                 minimum=0.0,
@@ -108,13 +171,13 @@ def create_agent_settings_tab(webui_manager: WebuiManager):
         with gr.Row():
             llm_base_url = gr.Textbox(
                 label="Base URL",
-                value="",
+                value=default_base_url,
                 info="API endpoint URL (if required)"
             )
             llm_api_key = gr.Textbox(
                 label="API Key",
                 type="password",
-                value="",
+                value=default_api_key,
                 info="Your API key (leave blank to use .env)"
             )
 
@@ -242,8 +305,30 @@ def create_agent_settings_tab(webui_manager: WebuiManager):
         outputs=ollama_num_ctx
     )
     llm_provider.change(
-        lambda provider: update_model_dropdown(provider),
+        update_provider_defaults,
         inputs=[llm_provider],
+        outputs=[llm_base_url, llm_api_key]
+    )
+    llm_provider.change(
+        lambda provider, model, base_url, api_key: update_model_dropdown(
+            provider,
+            current_model=model,
+            base_url=base_url,
+            api_key=api_key,
+        ),
+        inputs=[llm_provider, llm_model_name, llm_base_url, llm_api_key],
+        outputs=[llm_model_name]
+    )
+    # Refresh button to manually re-fetch models for selected provider
+    refresh_models_btn.click(
+        lambda provider, model, base_url, api_key: update_model_dropdown(
+            provider,
+            current_model=model,
+            base_url=base_url,
+            api_key=api_key,
+            force_refresh=True,
+        ),
+        inputs=[llm_provider, llm_model_name, llm_base_url, llm_api_key],
         outputs=[llm_model_name]
     )
     planner_llm_provider.change(
@@ -252,8 +337,18 @@ def create_agent_settings_tab(webui_manager: WebuiManager):
         outputs=[planner_ollama_num_ctx]
     )
     planner_llm_provider.change(
-        lambda provider: update_model_dropdown(provider),
+        update_provider_defaults,
         inputs=[planner_llm_provider],
+        outputs=[planner_llm_base_url, planner_llm_api_key]
+    )
+    planner_llm_provider.change(
+        lambda provider, model, base_url, api_key: update_model_dropdown(
+            provider,
+            current_model=model,
+            base_url=base_url,
+            api_key=api_key,
+        ),
+        inputs=[planner_llm_provider, planner_llm_model_name, planner_llm_base_url, planner_llm_api_key],
         outputs=[planner_llm_model_name]
     )
 
