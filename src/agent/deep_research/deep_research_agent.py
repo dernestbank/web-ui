@@ -47,6 +47,32 @@ _AGENT_STOP_FLAGS = {}
 _BROWSER_AGENT_INSTANCES = {}
 
 
+def _normalize_local_debug_url(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    normalized = str(url).strip()
+    if normalized.startswith("http://localhost:"):
+        return normalized.replace("http://localhost:", "http://127.0.0.1:", 1)
+    if normalized.startswith("ws://localhost:"):
+        return normalized.replace("ws://localhost:", "ws://127.0.0.1:", 1)
+    return normalized
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    try:
+        return int(raw) if raw else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 async def run_single_browser_task(
         task_query: str,
         task_id: str,
@@ -71,10 +97,20 @@ async def run_single_browser_task(
     window_w = browser_config.get("window_width", 1280)
     window_h = browser_config.get("window_height", 1100)
     browser_user_data_dir = browser_config.get("user_data_dir", None)
+    google_profile_dir = browser_config.get("google_profile_dir", None)
     use_own_browser = browser_config.get("use_own_browser", False)
     browser_binary_path = browser_config.get("browser_binary_path", None)
     wss_url = browser_config.get("wss_url", None)
     cdp_url = browser_config.get("cdp_url", None)
+    chrome_debugging_port = _safe_int(
+        browser_config.get(
+            "chrome_debugging_port",
+            _env_int("BROWSER_DEBUGGING_PORT", _env_int("CHROME_REMOTE_DEBUGGING_PORT", 9242)),
+        ),
+        9242,
+    )
+    wss_url = _normalize_local_debug_url(wss_url)
+    cdp_url = _normalize_local_debug_url(cdp_url)
     disable_security = browser_config.get("disable_security", False)
 
     bu_browser = None
@@ -89,6 +125,18 @@ async def run_single_browser_task(
             browser_user_data = browser_user_data_dir or os.getenv("BROWSER_USER_DATA", None)
             if browser_user_data:
                 extra_args += [f"--user-data-dir={browser_user_data}"]
+            google_profile = (
+                google_profile_dir
+                or os.getenv("BROWSER_PROFILE", None)
+                or os.getenv("BROWSER_GOOGLE_PROFILE", None)
+                or os.getenv("GOOGLE_PROFILE_PATH", None)
+                or os.getenv("PROFILE_DIRECTORY", None)
+            )
+            if google_profile:
+                extra_args += [f"--profile-directory={google_profile}"]
+            # Prefer direct launch path for own-browser mode; ignore remote CDP/WSS endpoints.
+            cdp_url = None
+            wss_url = None
         else:
             browser_binary_path = None
 
@@ -96,6 +144,7 @@ async def run_single_browser_task(
             config=BrowserConfig(
                 headless=headless,
                 browser_binary_path=browser_binary_path,
+                chrome_remote_debugging_port=chrome_debugging_port,
                 extra_browser_args=extra_args,
                 wss_url=wss_url,
                 cdp_url=cdp_url,

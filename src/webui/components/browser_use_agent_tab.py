@@ -28,6 +28,30 @@ logger = logging.getLogger(__name__)
 
 
 # --- Helper Functions --- (Defined at module level)
+def _normalize_local_debug_url(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    normalized = url.strip()
+    if normalized.startswith("http://localhost:"):
+        return normalized.replace("http://localhost:", "http://127.0.0.1:", 1)
+    if normalized.startswith("ws://localhost:"):
+        return normalized.replace("ws://localhost:", "ws://127.0.0.1:", 1)
+    return normalized
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    try:
+        return int(raw) if raw else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 async def _initialize_llm(
@@ -382,6 +406,7 @@ async def run_agent_task(
 
     browser_binary_path = get_browser_setting("browser_binary_path") or None
     browser_user_data_dir = get_browser_setting("browser_user_data_dir") or None
+    browser_google_profile = get_browser_setting("browser_google_profile") or None
     use_own_browser = get_browser_setting(
         "use_own_browser", False
     )  # Logic handled by CDP/WSS presence
@@ -392,6 +417,15 @@ async def run_agent_task(
     window_h = int(get_browser_setting("window_h", 1100))
     cdp_url = get_browser_setting("cdp_url") or None
     wss_url = get_browser_setting("wss_url") or None
+    chrome_debugging_port = _safe_int(
+        get_browser_setting(
+            "chrome_debugging_port",
+            _env_int("BROWSER_DEBUGGING_PORT", _env_int("CHROME_REMOTE_DEBUGGING_PORT", 9242)),
+        ),
+        9242,
+    )
+    cdp_url = _normalize_local_debug_url(cdp_url)
+    wss_url = _normalize_local_debug_url(wss_url)
     save_recording_path = get_browser_setting("save_recording_path") or None
     save_trace_path = get_browser_setting("save_trace_path") or None
     save_agent_history_path = get_browser_setting(
@@ -458,6 +492,18 @@ async def run_agent_task(
                 browser_user_data = browser_user_data_dir or os.getenv("BROWSER_USER_DATA", None)
                 if browser_user_data:
                     extra_args += [f"--user-data-dir={browser_user_data}"]
+                google_profile = (
+                    browser_google_profile
+                    or os.getenv("BROWSER_PROFILE", None)
+                    or os.getenv("BROWSER_GOOGLE_PROFILE", None)
+                    or os.getenv("GOOGLE_PROFILE_PATH", None)
+                    or os.getenv("PROFILE_DIRECTORY", None)
+                )
+                if google_profile:
+                    extra_args += [f"--profile-directory={google_profile}"]
+                # Prefer direct launch path for own-browser mode; ignore remote CDP/WSS endpoints.
+                cdp_url = None
+                wss_url = None
             else:
                 browser_binary_path = None
 
@@ -466,6 +512,7 @@ async def run_agent_task(
                     headless=headless,
                     disable_security=disable_security,
                     browser_binary_path=browser_binary_path,
+                    chrome_remote_debugging_port=chrome_debugging_port,
                     extra_browser_args=extra_args,
                     wss_url=wss_url,
                     cdp_url=cdp_url,

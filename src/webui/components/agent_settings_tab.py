@@ -13,6 +13,14 @@ from src.utils import openrouter_client, env_defaults
 logger = logging.getLogger(__name__)
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "")
+    try:
+        return int(raw) if raw else default
+    except (TypeError, ValueError):
+        return default
+
+
 def _select_model_value(provider: str, models: list[str], current_model: str = "") -> str:
     default_model = env_defaults.default_model(provider)
     if current_model:
@@ -20,7 +28,7 @@ def _select_model_value(provider: str, models: list[str], current_model: str = "
             return current_model
         # Keep custom model if user typed one and allow_custom_value is enabled.
         return current_model
-    if default_model and (not models or default_model in models):
+    if default_model:
         return default_model
     return models[0] if models else ""
 
@@ -261,7 +269,10 @@ def create_agent_settings_tab(webui_manager: WebuiManager):
     with gr.Row():
         max_input_tokens = gr.Number(
             label="Max Input Tokens",
-            value=128000,
+            value=_env_int(
+                "MAX_INPUT_TOKENS",
+                _env_int("MAX_TOKENS", _env_int("BROWSER_USE_MAX_INPUT_TOKENS", 128000)),
+            ),
             precision=0,
             interactive=True
         )

@@ -15,6 +15,13 @@ from src.utils import llm_provider
 logger = logging.getLogger(__name__)
 
 
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 async def _initialize_llm(provider: Optional[str], model_name: Optional[str], temperature: float,
                           base_url: Optional[str], api_key: Optional[str], num_ctx: Optional[int] = None):
     """Initializes the LLM based on settings. Returns None if provider/model is missing."""
@@ -139,8 +146,13 @@ async def run_deep_research(webui_manager: WebuiManager, components: Dict[Compon
         browser_config_dict = {
             "headless": get_setting("browser_settings", "headless", False),
             "disable_security": get_setting("browser_settings", "disable_security", False),
+            "use_own_browser": get_setting("browser_settings", "use_own_browser", False),
             "browser_binary_path": get_setting("browser_settings", "browser_binary_path"),
             "user_data_dir": get_setting("browser_settings", "browser_user_data_dir"),
+            "google_profile_dir": get_setting("browser_settings", "browser_google_profile"),
+            "cdp_url": get_setting("browser_settings", "cdp_url"),
+            "wss_url": get_setting("browser_settings", "wss_url"),
+            "chrome_debugging_port": _safe_int(get_setting("browser_settings", "chrome_debugging_port", 9242), 9242),
             "window_width": int(get_setting("browser_settings", "window_w", 1280)),
             "window_height": int(get_setting("browser_settings", "window_h", 1100)),
             # Add other relevant fields if DeepResearchAgent accepts them

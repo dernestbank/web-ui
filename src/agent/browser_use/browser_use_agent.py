@@ -9,6 +9,7 @@ from browser_use.agent.gif import create_history_gif
 from browser_use.agent.service import Agent, AgentHookFunc
 from browser_use.agent.views import (
     ActionResult,
+    AgentOutput,
     AgentHistory,
     AgentHistoryList,
     AgentStepInfo,
@@ -18,6 +19,7 @@ from browser_use.browser.views import BrowserStateHistory
 from browser_use.utils import time_execution_async
 from dotenv import load_dotenv
 from browser_use.agent.message_manager.utils import is_model_without_tool_support
+from langchain_core.messages import BaseMessage
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -28,22 +30,8 @@ SKIP_LLM_API_KEY_VERIFICATION = (
 
 
 class BrowserUseAgent(Agent):
-    def _should_force_auto_tool_choice(self) -> bool:
-        model_name = (self.model_name or "").lower()
-        # OpenRouter model IDs are typically namespaced like "provider/model".
-        # Some upstream providers (e.g. z-ai) reject explicit tool_choice values.
-        return self.chat_model_library == "ChatOpenAI" and "/" in model_name
-
     def _set_tool_calling_method(self) -> ToolCallingMethod | None:
         tool_calling_method = self.settings.tool_calling_method
-        if self._should_force_auto_tool_choice():
-            if tool_calling_method not in (None, "auto"):
-                logger.warning(
-                    "Forcing tool_calling_method='auto' for model '%s' due to provider compatibility.",
-                    self.model_name,
-                )
-            return "auto"
-
         if tool_calling_method == 'auto':
             if is_model_without_tool_support(self.model_name):
                 return 'raw'
@@ -57,6 +45,32 @@ class BrowserUseAgent(Agent):
                 return None
         else:
             return tool_calling_method
+
+    async def get_next_action(self, input_messages: list[BaseMessage]) -> AgentOutput:
+        """Run with configured method and fallback once to json_mode for provider compatibility."""
+        try:
+            return await super().get_next_action(input_messages)
+        except Exception as e:
+            error_text = str(e).lower()
+            should_retry_with_json_mode = (
+                self.chat_model_library == "ChatOpenAI"
+                and self.tool_calling_method in ("function_calling", "auto")
+                and (
+                    "tool choice must be auto" in error_text
+                    or "expected one of 'function_calling' or 'json_mode'. received: 'auto'" in error_text
+                )
+            )
+
+            if not should_retry_with_json_mode:
+                raise
+
+            logger.warning(
+                "tool_calling_method=%s failed for model '%s'; retrying once with json_mode.",
+                self.tool_calling_method,
+                self.model_name,
+            )
+            self.tool_calling_method = "json_mode"
+            return await super().get_next_action(input_messages)
 
     @time_execution_async("--run (agent)")
     async def run(

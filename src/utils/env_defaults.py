@@ -5,13 +5,21 @@ from . import config
 
 
 def default_provider() -> str:
-    return os.getenv("DEFAULT_LLM", "openai")
+    if os.getenv("OPENROUTER_MODEL", "").strip():
+        return "openrouter"
+    default_llm = os.getenv("DEFAULT_LLM", "").strip()
+    return default_llm or "openrouter"
 
 
 def default_model(provider: Optional[str] = None) -> str:
     provider = provider or default_provider()
+    provider_env_key = f"{provider.upper()}_MODEL"
+    model = os.getenv(provider_env_key, "").strip()
+    if model:
+        return model
+
     env_key = "DEFAULT_LLM_MODEL"
-    model = os.getenv(env_key, "")
+    model = os.getenv(env_key, "").strip()
     if model:
         return model
     # fallback to first configured model for provider
